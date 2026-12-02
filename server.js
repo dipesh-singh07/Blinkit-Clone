@@ -1,80 +1,61 @@
-// =========================================================================
-// 1. IMPORT PACKAGES & ENVIRONMENT CONFIGURATION
-// =========================================================================
+const path = require("path");
 const express = require("express");
 const dotenv = require("dotenv");
 const cookieParser = require("cookie-parser");
 
-// Load environment variables from .env
 dotenv.config();
 
-// Database Connection
 const connectDB = require("./config/db");
-
-// Middlewares
 const { optionalAuth } = require("./middleware/auth");
+const { isApiRequest } = require("./utils/cartHelper");
 const errorHandler = require("./middleware/errorHandler");
 
-// Routers
 const authRoutes = require("./routers/authRoutes");
 const productRoutes = require("./routers/productRoutes");
 const cartRoutes = require("./routers/cartRoutes");
 const orderRoutes = require("./routers/orderRoutes");
 
-// =========================================================================
-// 2. CREATE EXPRESS APP & CONFIGURE MIDDLEWARE
-// =========================================================================
 const app = express();
 
-// Configure EJS view engine
 app.set("view engine", "ejs");
-
-// Body parser middleware
+app.set("views", path.join(__dirname, "views"));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-
-// Cookie parser middleware
 app.use(cookieParser());
-
-// Serve static assets from the public folder
-app.use(express.static("public"));
-
-// Global user session middleware for views
+app.use(express.static(path.join(__dirname, "public")));
 app.use(optionalAuth);
 
-// =========================================================================
-// 3. MOUNT ROUTERS & ERROR HANDLER
-// =========================================================================
+app.get("/api/health", (req, res) => {
+    res.status(200).json({ success: true, message: "Blinkit API is healthy" });
+});
+
 app.use("/", authRoutes);
 app.use("/", productRoutes);
 app.use("/", cartRoutes);
 app.use("/", orderRoutes);
 
-// Centralized error handling middleware
+app.use((req, res) => {
+    if (isApiRequest(req)) {
+        return res.status(404).json({ success: false, message: `Route not found: ${req.method} ${req.originalUrl}` });
+    }
+    res.status(404).render("404", { user: req.user || null, cartCount: 0, title: "404 Not Found - Blinkit" });
+});
+
 app.use(errorHandler);
 
-// =========================================================================
-// 4. CONNECT DATABASE & START SERVER
-// =========================================================================
 const PORT = process.env.PORT || 3000;
 
-const startServer = async () => {
+async function startServer() {
     try {
-        // Connect to MongoDB Atlas / MongoDB first
         await connectDB();
-
-        // Start listening for incoming requests once DB connection is established
         app.listen(PORT, () => {
-            console.log(`\n=========================================`);
-            console.log(` Blinkit Server is running on port ${PORT}`);
-            console.log(` Local URL: http://localhost:${PORT}`);
-            console.log(`=========================================\n`);
+            console.log(`Blinkit server running on http://localhost:${PORT}`);
         });
     } catch (error) {
-        console.error("❌ Failed to start server due to MongoDB connection error.");
+        console.error("Failed to start server:", error.message);
         process.exit(1);
     }
-};
+}
 
 startServer();
 

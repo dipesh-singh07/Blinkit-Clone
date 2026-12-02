@@ -7,7 +7,6 @@ const User = require("../models/User");
 const Category = require("../models/Category");
 const Product = require("../models/Product");
 
-// Connect to MongoDB
 const primaryUri = process.env.MONGO_URI || "mongodb://127.0.0.1:27017/blinkit";
 const localUri = "mongodb://127.0.0.1:27017/blinkit";
 
@@ -22,13 +21,11 @@ async function seedDatabase() {
         }
         console.log("Connected to MongoDB successfully!");
 
-        // 1. Clear existing sample data
         console.log("Cleaning old data...");
         await User.deleteMany({});
         await Category.deleteMany({});
         await Product.deleteMany({});
 
-        // 2. Create Default Users (with hashed passwords)
         console.log("Creating default users...");
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash("password123", salt);
@@ -58,7 +55,6 @@ async function seedDatabase() {
         ]);
         console.log(`Created ${users.length} users (Password: password123 for all)`);
 
-        // 3. Create Sample Categories
         console.log("Creating categories...");
         const categories = await Category.create([
             {
@@ -99,16 +95,14 @@ async function seedDatabase() {
         ]);
         console.log(`Created ${categories.length} categories.`);
 
-        // Map categories by name for easy reference
         const categoryMap = {};
         categories.forEach(c => {
             categoryMap[c.name] = c._id;
         });
 
-        // 4. Create Sample Products
         console.log("Creating sample products...");
         const products = await Product.create([
-            // Dairy, Bread & Eggs
+
             {
                 name: "Amul Taaza Toned Fresh Milk",
                 description: "Pasteurized toned milk, rich in calcium and essential vitamins.",
@@ -154,7 +148,6 @@ async function seedDatabase() {
                 isAvailable: true
             },
 
-            // Fruits & Vegetables
             {
                 name: "Fresh Hybrid Tomato",
                 description: "Firm, bright red juicy tomatoes ideal for curries, salads and soups.",
@@ -200,7 +193,6 @@ async function seedDatabase() {
                 isAvailable: true
             },
 
-            // Snacks & Munchies
             {
                 name: "Lay's India's Magic Masala Potato Chips",
                 description: "Crispy ridge cut potato chips seasoned with authentic spicy Indian masalas.",
@@ -224,7 +216,6 @@ async function seedDatabase() {
                 isAvailable: true
             },
 
-            // Instant Food & Noodles
             {
                 name: "Maggi 2-Minute Masala Instant Noodles",
                 description: "India's favorite instant noodle with iconic tastemaker spice blend.",
@@ -237,7 +228,6 @@ async function seedDatabase() {
                 isAvailable: true
             },
 
-            // Cold Drinks & Juices
             {
                 name: "Coca-Cola Original Taste",
                 description: "Refreshing carbonated cola soft drink served chilled.",
@@ -250,7 +240,6 @@ async function seedDatabase() {
                 isAvailable: true
             },
 
-            // Bakery & Biscuits
             {
                 name: "Parle-G Original Glucose Biscuits",
                 description: "Classic golden baked glucose biscuits packed with nourishment and taste.",
@@ -274,7 +263,6 @@ async function seedDatabase() {
                 isAvailable: true
             },
 
-            // Personal Care
             {
                 name: "Head & Shoulders Smooth & Silky Anti-Dandruff Shampoo",
                 description: "Gentle formula leaves hair soft, silky and up to 100% flake-free.",

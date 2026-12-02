@@ -1,31 +1,14 @@
 const express = require("express");
 const router = express.Router();
-
-// Controllers
-const {
-    getCartPage,
-    getCartApi,
-    addToCart,
-    updateCartItem,
-    removeFromCart,
-    clearCart
-} = require("../controllers/cartController");
-
-// Middlewares
+const cartController = require("../controllers/cartController");
 const { auth, optionalAuth } = require("../middleware/auth");
 
-// ==========================================
-// CART ROUTES
-// ==========================================
+router.get("/cart", optionalAuth, cartController.getCartPage);
+router.get("/api/cart", optionalAuth, cartController.getCartApi);
 
-// Cart View & JSON API
-router.get("/cart", optionalAuth, getCartPage);
-router.get("/api/cart", optionalAuth, getCartApi);
-
-// Cart Mutations (Requires Authentication)
-router.post("/cart/add", auth, addToCart);
-router.put("/cart/update/:productId", auth, updateCartItem);
-router.delete("/cart/remove/:productId", auth, removeFromCart);
-router.delete("/cart/clear", auth, clearCart);
+router.post("/cart/add", auth, cartController.addToCart);
+router.put("/cart/update/:productId", auth, cartController.updateCartItem);
+router.delete("/cart/remove/:productId", auth, cartController.removeFromCart);
+router.delete("/cart/clear", auth, cartController.clearCart);
 
 module.exports = router;

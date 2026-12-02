@@ -1,47 +1,22 @@
 const express = require("express");
 const router = express.Router();
-
-// Controllers
-const {
-    getHomePage,
-    getAllProducts,
-    searchProductsApi,
-    getProductsByCategory,
-    getProductById,
-    createProduct,
-    updateProduct,
-    deleteProduct,
-    getCategories,
-    createCategory,
-    updateCategory,
-    deleteCategory
-} = require("../controllers/productController");
-
-// Middlewares
+const productController = require("../controllers/productController");
 const { auth, authorizeRoles } = require("../middleware/auth");
 
-// ==========================================
-// PRODUCT & CATEGORY ROUTES
-// ==========================================
+router.get("/", productController.getHomePage);
 
-// Home Page
-router.get("/", getHomePage);
+router.get("/categories", productController.getCategories);
+router.post("/categories", auth, authorizeRoles("admin"), productController.createCategory);
+router.put("/categories/:id", auth, authorizeRoles("admin"), productController.updateCategory);
+router.delete("/categories/:id", auth, authorizeRoles("admin"), productController.deleteCategory);
 
-// Category Endpoints
-router.get("/categories", getCategories);
-router.post("/categories", auth, authorizeRoles("admin"), createCategory);
-router.put("/categories/:id", auth, authorizeRoles("admin"), updateCategory);
-router.delete("/categories/:id", auth, authorizeRoles("admin"), deleteCategory);
+router.get("/products", productController.getAllProducts);
+router.get("/api/products/search", productController.searchProductsApi);
+router.get("/products/category/:categoryId", productController.getProductsByCategory);
+router.get("/products/:id", productController.getProductById);
 
-// Product Catalog & Search
-router.get("/products", getAllProducts);
-router.get("/api/products/search", searchProductsApi);
-router.get("/products/category/:categoryId", getProductsByCategory);
-router.get("/products/:id", getProductById);
-
-// Product Admin CRUD Endpoints
-router.post("/products", auth, authorizeRoles("admin"), createProduct);
-router.put("/products/:id", auth, authorizeRoles("admin"), updateProduct);
-router.delete("/products/:id", auth, authorizeRoles("admin"), deleteProduct);
+router.post("/products", auth, authorizeRoles("admin"), productController.createProduct);
+router.put("/products/:id", auth, authorizeRoles("admin"), productController.updateProduct);
+router.delete("/products/:id", auth, authorizeRoles("admin"), productController.deleteProduct);
 
 module.exports = router;

@@ -2,27 +2,42 @@
 <%- include('partials/navbar') %>
 
 <main class="container" style="margin: 2rem auto;">
-    <div style="background: #ffffff; border: 1px solid var(--border-color); border-radius: var(--border-radius-lg); padding: 2rem; margin-bottom: 2rem;">
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
-            <div>
-                <h1 style="font-size: 1.75rem; font-weight: 800;">Hello, <%= user.name %>! 👋</h1>
-                <p style="color: var(--text-muted); font-size: 0.95rem; margin-top: 0.25rem;">
-                    <strong>Email:</strong> <%= user.email %> | 
-                    <strong>Role:</strong> <span class="role-pill"><%= user.role %></span>
-                </p>
-                <p style="color: var(--text-muted); font-size: 0.9rem; margin-top: 0.25rem;">
-                    <strong>Default Address:</strong> <%= user.address || 'Not specified' %>
-                </p>
-            </div>
-            
-            <div style="display: flex; gap: 0.75rem;">
-                <a href="/products" class="btn-primary" style="width: auto; padding: 0.6rem 1.25rem;">Shop Groceries</a>
-                <a href="/orders" class="btn-add" style="font-size: 0.95rem; padding: 0.6rem 1.25rem;">My Orders</a>
+    <div class="admin-grid" style="margin-bottom: 2rem;">
+        <div style="background: #ffffff; border: 1px solid var(--border-color); border-radius: var(--border-radius-lg); padding: 1.5rem;">
+            <h2 style="font-size: 1.2rem; font-weight: 800; margin-bottom: 1rem;">Edit Profile & Address</h2>
+            <form id="profile-form">
+                <div class="form-group">
+                    <label class="form-label" for="profName">Full Name</label>
+                    <input type="text" id="profName" name="name" class="form-control" value="<%= user.name %>" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="profAddress">Default Delivery Address</label>
+                    <textarea id="profAddress" name="address" class="form-control" rows="2" required><%= user.address || '' %></textarea>
+                </div>
+                <button type="submit" class="btn-primary" style="padding: 0.7rem;">Save Profile</button>
+            </form>
+        </div>
+
+        <div style="background: #ffffff; border: 1px solid var(--border-color); border-radius: var(--border-radius-lg); padding: 2rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+                <div>
+                    <h1 style="font-size: 1.75rem; font-weight: 800;">Hello, <%= user.name %>! 👋</h1>
+                    <p style="color: var(--text-muted); font-size: 0.95rem; margin-top: 0.25rem;">
+                        <strong>Email:</strong> <%= user.email %> |
+                        <strong>Role:</strong> <span class="role-pill"><%= user.role %></span>
+                    </p>
+                    <p style="color: var(--text-muted); font-size: 0.9rem; margin-top: 0.35rem;">
+                        <strong>Delivery Address:</strong> <%= user.address || 'Not specified' %>
+                    </p>
+                </div>
+                <div style="display: flex; gap: 0.75rem;">
+                    <a href="/products" class="btn-primary" style="width: auto; padding: 0.6rem 1.25rem;">Shop Groceries</a>
+                    <a href="/orders" class="btn-add" style="font-size: 0.95rem; padding: 0.6rem 1.25rem;">My Orders</a>
+                </div>
             </div>
         </div>
     </div>
 
-    <!-- Recent Orders Section -->
     <div class="section-header">
         <h2 class="section-title">Recent Orders</h2>
         <a href="/orders" class="view-all-link">View All Orders →</a>
@@ -39,13 +54,8 @@
                                 <%= new Date(order.createdAt).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' }) %>
                             </span>
                         </div>
-                        <div>
-                            <span class="status-badge status-<%= order.status %>">
-                                <%= order.status.replace(/_/g, ' ') %>
-                            </span>
-                        </div>
+                        <span class="status-badge status-<%= order.status %>"><%= order.status.replace(/_/g, ' ') %></span>
                     </div>
-
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
                         <div>
                             <p style="font-size: 0.9rem; color: var(--text-muted);">
@@ -55,9 +65,7 @@
                                 Address: <%= order.address %>
                             </p>
                         </div>
-                        <div style="font-size: 1.15rem; font-weight: 800;">
-                            ₹<%= order.totalAmount %>
-                        </div>
+                        <div style="font-size: 1.15rem; font-weight: 800;">₹<%= order.totalAmount %></div>
                     </div>
                 </div>
             <% }) %>

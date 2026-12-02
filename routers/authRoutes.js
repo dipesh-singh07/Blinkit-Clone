@@ -1,31 +1,15 @@
 const express = require("express");
 const router = express.Router();
-
-// Controllers
-const {
-    getRegisterPage,
-    getLoginPage,
-    getDashboardPage,
-    register,
-    login,
-    logout
-} = require("../controllers/authController");
-
-// Middlewares
+const authController = require("../controllers/authController");
 const { auth } = require("../middleware/auth");
 
-// ==========================================
-// AUTHENTICATION & USER ROUTES
-// ==========================================
+router.get("/register", authController.getRegisterPage);
+router.get("/login", authController.getLoginPage);
+router.get("/dashboard", auth, authController.getDashboardPage);
 
-// Views
-router.get("/register", getRegisterPage);
-router.get("/login", getLoginPage);
-router.get("/dashboard", auth, getDashboardPage);
-
-// Auth Actions (APIs)
-router.post("/register", register);
-router.post("/login", login);
-router.all("/logout", logout);
+router.post("/register", authController.register);
+router.post("/login", authController.login);
+router.put("/profile", auth, authController.updateProfile);
+router.all("/logout", authController.logout);
 
 module.exports = router;

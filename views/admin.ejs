@@ -2,24 +2,39 @@
 <%- include('partials/navbar') %>
 
 <main class="container" style="margin: 2rem auto;">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem; flex-wrap: wrap; gap: 1rem;">
+    <div class="section-header" style="margin-top: 0;">
         <div>
             <h1 class="section-title">Admin Dashboard 🛡️</h1>
-            <p style="color: var(--text-muted); font-size: 0.9rem;">
-                Manage inventory products, categories, customer orders, and assignments.
-            </p>
+            <p style="color: var(--text-muted); font-size: 0.9rem;">Manage products, stock, categories, customer orders, and rider assignments.</p>
         </div>
-        <div style="display: flex; gap: 0.75rem;">
-            <button onclick="switchTab('orders-tab')" class="btn-primary" style="width: auto; padding: 0.6rem 1.25rem;">Orders (<%= orders.length %>)</button>
-            <button onclick="switchTab('products-tab')" class="btn-add" style="font-size: 0.9rem; padding: 0.6rem 1.25rem;">Products (<%= products.length %>)</button>
-            <button onclick="switchTab('categories-tab')" class="btn-add" style="font-size: 0.9rem; padding: 0.6rem 1.25rem;">Categories (<%= categories.length %>)</button>
+        <div style="display: flex; gap: 0.65rem; flex-wrap: wrap;">
+            <button type="button" onclick="switchTab('orders-tab')" class="btn-primary" style="width: auto; padding: 0.55rem 1.15rem;">Orders (<%= orders.length %>)</button>
+            <button type="button" onclick="switchTab('products-tab')" class="btn-add" style="font-size: 0.9rem; padding: 0.55rem 1.15rem;">Products (<%= products.length %>)</button>
+            <button type="button" onclick="switchTab('categories-tab')" class="btn-add" style="font-size: 0.9rem; padding: 0.55rem 1.15rem;">Categories (<%= categories.length %>)</button>
         </div>
     </div>
 
-    <!-- TAB 1: ALL ORDERS MANAGEMENT -->
+    <div class="stats-grid">
+        <div class="stat-card">
+            <div class="stat-label">Total Orders</div>
+            <div class="stat-value"><%= orders.length %></div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">Active Orders</div>
+            <div class="stat-value"><%= stats.activeOrders %></div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">Store Revenue</div>
+            <div class="stat-value">₹<%= stats.totalRevenue.toLocaleString() %></div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">Low Stock Items (≤10)</div>
+            <div class="stat-value" style="color: <%= stats.lowStockCount > 0 ? '#b45309' : 'var(--primary-color)' %>;"><%= stats.lowStockCount %></div>
+        </div>
+    </div>
+
     <div id="orders-tab" class="admin-tab-content">
-        <h2 style="font-size: 1.3rem; font-weight: 800; margin-bottom: 1.25rem;">Live Customer Orders</h2>
-        
+        <h2 style="font-size: 1.25rem; font-weight: 800; margin-bottom: 1.25rem;">Live Customer Orders</h2>
         <% if (orders && orders.length > 0) { %>
             <div class="orders-list">
                 <% orders.forEach(order => { %>
@@ -32,13 +47,28 @@
                                 </span>
                             </div>
 
-                            <!-- Live Status Change Select -->
-                            <div style="display: flex; align-items: center; gap: 0.75rem;">
-                                <label style="font-size: 0.85rem; font-weight: 700;">Status:</label>
-                                <select 
-                                    class="form-control" 
+                            <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+                                <select
+                                    class="form-control"
                                     style="padding: 0.35rem 0.6rem; font-size: 0.85rem; width: auto; font-weight: 700;"
-                                    onchange="updateOrderStatus('<%= order._id %>', this)"
+                                    data-order-id="<%= order._id %>"
+                                    data-admin-order-field="deliveryUser"
+                                    aria-label="Assign delivery partner"
+                                >
+                                    <option value="">Unassigned Rider</option>
+                                    <% deliveryUsers.forEach(rider => { %>
+                                        <option value="<%= rider._id %>" <%= order.deliveryUser && order.deliveryUser._id.toString() === rider._id.toString() ? 'selected' : '' %>>
+                                            🛵 <%= rider.name %>
+                                        </option>
+                                    <% }) %>
+                                </select>
+
+                                <select
+                                    class="form-control"
+                                    style="padding: 0.35rem 0.6rem; font-size: 0.85rem; width: auto; font-weight: 700;"
+                                    data-order-id="<%= order._id %>"
+                                    data-admin-order-field="status"
+                                    aria-label="Order status"
                                 >
                                     <option value="placed" <%= order.status === 'placed' ? 'selected' : '' %>>Placed</option>
                                     <option value="confirmed" <%= order.status === 'confirmed' ? 'selected' : '' %>>Confirmed</option>
@@ -50,11 +80,9 @@
                             </div>
                         </div>
 
-                        <!-- Items Preview -->
                         <div style="margin: 0.75rem 0; font-size: 0.9rem;">
                             <strong>Items:</strong> <%= order.items.map(i => `${i.name} (x${i.quantity})`).join(', ') %>
                         </div>
-
                         <div style="font-size: 0.85rem; color: var(--text-muted);">
                             📍 <strong>Address:</strong> <%= order.address %> | 💰 <strong>Total:</strong> ₹<%= order.totalAmount %> | 💳 <strong>Payment:</strong> <%= order.paymentStatus %>
                         </div>
@@ -66,11 +94,9 @@
         <% } %>
     </div>
 
-    <!-- TAB 2: PRODUCTS MANAGEMENT & CREATION -->
     <div id="products-tab" class="admin-tab-content" style="display: none;">
-        <div style="display: grid; grid-template-columns: 350px 1fr; gap: 2rem;">
-            <!-- Add New Product Form -->
-            <div style="background: #ffffff; padding: 1.5rem; border-radius: var(--border-radius-md); border: 1px solid var(--border-color); height: fit-content;">
+        <div class="admin-grid">
+            <div style="background: #ffffff; padding: 1.5rem; border-radius: var(--border-radius-md); border: 1px solid var(--border-color);">
                 <h3 style="font-size: 1.15rem; font-weight: 800; margin-bottom: 1rem;">Add New Product</h3>
                 <form id="add-product-form">
                     <div class="form-group">
@@ -89,17 +115,23 @@
                             <% }) %>
                         </select>
                     </div>
-                    <div class="form-group">
-                        <label class="form-label">Price (₹)</label>
-                        <input type="number" name="price" class="form-control" placeholder="32" required min="1">
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
+                        <div class="form-group">
+                            <label class="form-label">Price (₹)</label>
+                            <input type="number" name="price" class="form-control" placeholder="32" required min="1">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Stock Qty</label>
+                            <input type="number" name="quantity" class="form-control" placeholder="100" required min="0" value="100">
+                        </div>
                     </div>
                     <div class="form-group">
-                        <label class="form-label">Unit / Quantity</label>
-                        <input type="text" name="unit" class="form-control" placeholder="500 ml / 1 kg / Pack of 4" required>
+                        <label class="form-label">Unit</label>
+                        <input type="text" name="unit" class="form-control" placeholder="500 ml / 1 kg" required>
                     </div>
                     <div class="form-group">
                         <label class="form-label">Image URL</label>
-                        <input type="url" name="image" class="form-control" placeholder="https://..." value="https://images.unsplash.com/photo-1542838132-92c53300491e?w=500&auto=format&fit=crop&q=60">
+                        <input type="url" name="image" class="form-control" value="https://images.unsplash.com/photo-1542838132-92c53300491e?w=500&auto=format&fit=crop&q=60">
                     </div>
                     <div class="form-group">
                         <label class="form-label">Description</label>
@@ -109,7 +141,6 @@
                 </form>
             </div>
 
-            <!-- Product Table -->
             <div style="background: #ffffff; padding: 1.5rem; border-radius: var(--border-radius-md); border: 1px solid var(--border-color); overflow-x: auto;">
                 <h3 style="font-size: 1.15rem; font-weight: 800; margin-bottom: 1rem;">Existing Products (<%= products.length %>)</h3>
                 <table style="width: 100%; border-collapse: collapse; font-size: 0.9rem;">
@@ -118,7 +149,8 @@
                             <th style="padding: 0.5rem;">Item</th>
                             <th style="padding: 0.5rem;">Category</th>
                             <th style="padding: 0.5rem;">Price</th>
-                            <th style="padding: 0.5rem;">Action</th>
+                            <th style="padding: 0.5rem;">Stock</th>
+                            <th style="padding: 0.5rem;">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -133,13 +165,28 @@
                                 </td>
                                 <td style="padding: 0.5rem;"><%= prod.category ? prod.category.name : 'N/A' %></td>
                                 <td style="padding: 0.5rem; font-weight: 800;">₹<%= prod.price %></td>
+                                <td style="padding: 0.5rem; font-weight: 700; color: <%= prod.quantity <= 10 ? '#b45309' : 'inherit' %>;"><%= prod.quantity %></td>
                                 <td style="padding: 0.5rem;">
-                                    <button 
-                                        onclick="deleteProduct('<%= prod._id %>')" 
-                                        style="background: #fee2e2; color: #b91c1c; border: none; padding: 0.3rem 0.6rem; border-radius: 4px; font-weight: 700; cursor: pointer;"
-                                    >
-                                        Delete
-                                    </button>
+                                    <div style="display: flex; gap: 0.4rem;">
+                                        <button
+                                            type="button"
+                                            class="btn-add"
+                                            style="padding: 0.25rem 0.55rem; font-size: 0.78rem;"
+                                            data-edit-product="<%= prod._id %>"
+                                            data-name="<%= prod.name %>"
+                                            data-price="<%= prod.price %>"
+                                            data-qty="<%= prod.quantity %>"
+                                        >
+                                            Edit
+                                        </button>
+                                        <button
+                                            type="button"
+                                            data-delete-product="<%= prod._id %>"
+                                            style="background: #fee2e2; color: #b91c1c; border: none; padding: 0.25rem 0.55rem; border-radius: 4px; font-weight: 700; font-size: 0.78rem; cursor: pointer;"
+                                        >
+                                            Delete
+                                        </button>
+                                    </div>
                                 </td>
                             </tr>
                         <% }) %>
@@ -149,11 +196,9 @@
         </div>
     </div>
 
-    <!-- TAB 3: CATEGORIES MANAGEMENT -->
     <div id="categories-tab" class="admin-tab-content" style="display: none;">
-        <div style="display: grid; grid-template-columns: 350px 1fr; gap: 2rem;">
-            <!-- Add Category Form -->
-            <div style="background: #ffffff; padding: 1.5rem; border-radius: var(--border-radius-md); border: 1px solid var(--border-color); height: fit-content;">
+        <div class="admin-grid">
+            <div style="background: #ffffff; padding: 1.5rem; border-radius: var(--border-radius-md); border: 1px solid var(--border-color);">
                 <h3 style="font-size: 1.15rem; font-weight: 800; margin-bottom: 1rem;">Add Category</h3>
                 <form id="add-category-form">
                     <div class="form-group">
@@ -166,22 +211,22 @@
                     </div>
                     <div class="form-group">
                         <label class="form-label">Image URL</label>
-                        <input type="url" name="image" class="form-control" placeholder="https://..." value="https://images.unsplash.com/photo-1542838132-92c53300491e?w=500&auto=format&fit=crop&q=60">
+                        <input type="url" name="image" class="form-control" value="https://images.unsplash.com/photo-1542838132-92c53300491e?w=500&auto=format&fit=crop&q=60">
                     </div>
                     <button type="submit" class="btn-primary">Add Category</button>
                 </form>
             </div>
 
-            <!-- Categories List -->
             <div style="background: #ffffff; padding: 1.5rem; border-radius: var(--border-radius-md); border: 1px solid var(--border-color);">
                 <h3 style="font-size: 1.15rem; font-weight: 800; margin-bottom: 1rem;">Store Categories (<%= categories.length %>)</h3>
                 <div class="categories-grid" style="grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));">
                     <% categories.forEach(cat => { %>
-                        <div class="category-card" style="position: relative;">
+                        <div class="category-card">
                             <img src="<%= cat.image %>" class="category-img">
                             <span class="category-name"><%= cat.name %></span>
-                            <button 
-                                onclick="deleteCategory('<%= cat._id %>')" 
+                            <button
+                                type="button"
+                                data-delete-category="<%= cat._id %>"
                                 style="margin-top: 0.5rem; background: #fee2e2; color: #b91c1c; border: none; padding: 0.2rem 0.5rem; border-radius: 4px; font-size: 0.75rem; font-weight: 700; cursor: pointer;"
                             >
                                 Delete
@@ -193,102 +238,5 @@
         </div>
     </div>
 </main>
-
-<script>
-    function switchTab(tabId) {
-        document.querySelectorAll('.admin-tab-content').forEach(t => t.style.display = 'none');
-        document.getElementById(tabId).style.display = 'block';
-    }
-
-    // Add Product Form Handler
-    document.getElementById('add-product-form')?.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const form = e.target;
-        const payload = {
-            name: form.name.value,
-            brand: form.brand.value,
-            category: form.category.value,
-            price: form.price.value,
-            unit: form.unit.value,
-            image: form.image.value,
-            description: form.description.value
-        };
-
-        try {
-            const res = await fetch('/products', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
-            const data = await res.json();
-            if (data.success) {
-                showToast(data.message, 'success');
-                setTimeout(() => window.location.reload(), 600);
-            } else {
-                showToast(data.message, 'error');
-            }
-        } catch(err) {
-            showToast('Server error.', 'error');
-        }
-    });
-
-    // Add Category Form Handler
-    document.getElementById('add-category-form')?.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const form = e.target;
-        const payload = {
-            name: form.name.value,
-            description: form.description.value,
-            image: form.image.value
-        };
-
-        try {
-            const res = await fetch('/categories', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
-            const data = await res.json();
-            if (data.success) {
-                showToast(data.message, 'success');
-                setTimeout(() => window.location.reload(), 600);
-            } else {
-                showToast(data.message, 'error');
-            }
-        } catch(err) {
-            showToast('Server error.', 'error');
-        }
-    });
-
-    // Delete Product
-    async function deleteProduct(id) {
-        if (!confirm('Are you sure you want to delete this product?')) return;
-        try {
-            const res = await fetch(`/products/${id}`, { method: 'DELETE' });
-            const data = await res.json();
-            if (data.success) {
-                showToast(data.message, 'success');
-                setTimeout(() => window.location.reload(), 600);
-            }
-        } catch(err) {
-            showToast('Error deleting product.', 'error');
-        }
-    }
-
-    // Delete Category
-    async function deleteCategory(id) {
-        if (!confirm('Delete this category?')) return;
-        try {
-            const res = await fetch(`/categories/${id}`, { method: 'DELETE' });
-            const data = await res.json();
-            if (data.success) {
-                showToast(data.message, 'success');
-                setTimeout(() => window.location.reload(), 600);
-            }
-        } catch(err) {
-            showToast('Error deleting category.', 'error');
-        }
-    }
-</script>
 
 <%- include('partials/footer') %>

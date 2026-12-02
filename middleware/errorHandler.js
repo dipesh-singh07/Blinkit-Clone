@@ -1,28 +1,38 @@
-// =========================================================================
-// CENTRALIZED ERROR HANDLING MIDDLEWARE
-// =========================================================================
-// Captures any unhandled error thrown across the Express application
+const { isApiRequest } = require("../utils/cartHelper");
+
 const errorHandler = (err, req, res, next) => {
-    console.error("Unhandled Error:", err.stack || err.message);
+    console.error("Unhandled Error:", err.message);
 
-    const statusCode = res.statusCode === 200 ? 500 : res.statusCode;
+    let statusCode = err.statusCode || (res.statusCode !== 200 ? res.statusCode : 500);
+    let message = err.message || "Internal Server Error";
 
-    // Check if client expects HTML view or JSON response
-    if (req.accepts("html")) {
-        return res.status(statusCode).render("home", {
+    if (err.name === "CastError") {
+        statusCode = 404;
+        message = "Resource not found.";
+    } else if (err.code === 11000) {
+        statusCode = 400;
+        const field = Object.keys(err.keyValue || {})[0] || "field";
+        message = `Duplicate value for '${field}'.`;
+    } else if (err.name === "ValidationError") {
+        statusCode = 400;
+        message = Object.values(err.errors).map((e) => e.message).join(", ");
+    }
+
+    if (!isApiRequest(req)) {
+        return res.status(statusCode).render("error", {
             user: req.user || null,
-            categories: [],
-            products: [],
             cartCount: 0,
-            title: "Error - Blinkit",
-            error: err.message || "An unexpected error occurred."
+            title: `Error ${statusCode} - Blinkit`,
+            statusCode,
+            message: process.env.NODE_ENV === "production" && statusCode === 500
+                ? "Something went wrong. Please try again."
+                : message
         });
     }
 
     return res.status(statusCode).json({
         success: false,
-        message: err.message || "Internal Server Error",
-        stack: process.env.NODE_ENV === "production" ? undefined : err.stack
+        message
     });
 };
 

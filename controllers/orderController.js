@@ -5,350 +5,269 @@ const User = require("../models/User");
 const Product = require("../models/Product");
 const Category = require("../models/Category");
 
-// ==========================================
-// ORDER & DASHBOARD CONTROLLER
-// ==========================================
+const VALID_ORDER_STATUSES = ["placed", "confirmed", "preparing", "out_for_delivery", "delivered", "cancelled"];
+const VALID_PAYMENT_STATUSES = ["pending", "paid", "failed"];
 
-// ----------------------------------------------------
-// GET /checkout - Render Checkout Page
-// ----------------------------------------------------
-const getCheckoutPage = async (req, res) => {
-    try {
-        const user = await User.findById(req.user.userId);
-
-        res.render("checkout", {
-            user,
-            cartCount: 0,
-            title: "Checkout - Blinkit"
-        });
-    } catch (error) {
-        console.error("Checkout page error:", error);
-        res.status(500).redirect("/cart");
+async function restoreOrderStock(items) {
+    for (const item of items) {
+        await Product.updateOne({ _id: item.product }, { $inc: { quantity: item.quantity } });
     }
-};
+}
 
-// ----------------------------------------------------
-// GET /orders - Render Customer Orders Page
-// ----------------------------------------------------
-const getMyOrdersPage = async (req, res) => {
-    try {
-        const orders = await Order.find({ user: req.user.userId })
-            .sort({ createdAt: -1 })
-            .populate("deliveryUser", "name");
+const orderController = {
+    getCheckoutPage: async (req, res, next) => {
+        try {
+            const user = await User.findById(req.user.userId).select("-password");
+            res.render("checkout", { user, cartCount: 0, title: "Checkout - Blinkit" });
+        } catch (error) {
+            next(error);
+        }
+    },
 
-        res.render("orders", {
-            user: req.user,
-            orders,
-            cartCount: 0,
-            title: "My Orders - Blinkit"
-        });
-    } catch (error) {
-        console.error("Orders page error:", error);
-        res.status(500).render("orders", {
-            user: req.user || null,
-            orders: [],
-            cartCount: 0,
-            title: "My Orders - Blinkit",
-            error: error.message
-        });
-    }
-};
+    getMyOrdersPage: async (req, res, next) => {
+        try {
+            const orders = await Order.find({ user: req.user.userId })
+                .sort({ createdAt: -1 })
+                .populate("deliveryUser", "name");
 
-// ----------------------------------------------------
-// POST /orders - Create / Place Order from LocalStorage Cart
-// ----------------------------------------------------
-const createOrder = async (req, res) => {
-    try {
-        const { items, address } = req.body;
+            res.render("orders", { user: req.user, orders, cartCount: 0, title: "My Orders - Blinkit" });
+        } catch (error) {
+            next(error);
+        }
+    },
 
-        // 1. Fetch user's cart from DB if body items not provided
-        let targetItems = items;
-        let cart = await Cart.findOne({ user: req.user.userId }).populate("items.product");
+    createOrder: async (req, res, next) => {
+        const reserved = [];
+        try {
+            const { items, address } = req.body;
+            const cart = await Cart.findOne({ user: req.user.userId }).populate("items.product");
 
-        if (!targetItems || !Array.isArray(targetItems) || targetItems.length === 0) {
-            if (cart && cart.items && cart.items.length > 0) {
-                targetItems = cart.items.map((i) => ({
-                    productId: i.product._id || i.product,
-                    quantity: i.quantity
-                }));
+            let targetItems = Array.isArray(items) && items.length > 0 ? items : null;
+            if (!targetItems && cart && cart.items.length > 0) {
+                targetItems = cart.items.map((i) => ({ productId: i.product._id || i.product, quantity: i.quantity }));
             }
-        }
-
-        if (!targetItems || !Array.isArray(targetItems) || targetItems.length === 0) {
-            return res.status(400).json({
-                success: false,
-                message: "Your cart is empty. Add items before placing an order."
-            });
-        }
-
-        // 2. Validate delivery address
-        const user = await User.findById(req.user.userId);
-        const deliveryAddress = (address && address.trim()) || (user && user.address);
-
-        if (!deliveryAddress) {
-            return res.status(400).json({
-                success: false,
-                message: "Delivery address is required."
-            });
-        }
-
-        // 3. Process and validate products against MongoDB (prices, availability)
-        const orderItems = [];
-        let itemsTotal = 0;
-
-        for (const item of targetItems) {
-            const productId = item.productId || item.product;
-            if (!productId || !mongoose.Types.ObjectId.isValid(productId)) {
-                continue;
+            if (!targetItems || targetItems.length === 0) {
+                return res.status(400).json({ success: false, message: "Your cart is empty. Add items before placing an order." });
             }
 
-            // Fetch authoritative product from MongoDB
-            const product = await Product.findById(productId);
-            if (!product || !product.isAvailable) {
-                continue;
+            const user = await User.findById(req.user.userId);
+            const deliveryAddress = (address && address.trim()) || (user && user.address);
+            if (!deliveryAddress) {
+                return res.status(400).json({ success: false, message: "Delivery address is required." });
             }
 
-            const qty = Math.max(1, Number(item.quantity) || 1);
-            const price = product.price; // Use MongoDB price, do not trust client price
+            const orderItems = [];
+            let itemsTotal = 0;
 
-            orderItems.push({
-                product: product._id,
-                name: product.name,
-                quantity: qty,
-                price: price,
-                image: product.image || "",
-                unit: product.unit || "1 unit"
+            for (const item of targetItems) {
+                const productId = item.productId || item.product;
+                if (!productId || !mongoose.Types.ObjectId.isValid(productId)) continue;
+
+                const qty = Math.max(1, Number(item.quantity) || 1);
+                const updatedProduct = await Product.findOneAndUpdate(
+                    { _id: productId, isAvailable: true, quantity: { $gte: qty } },
+                    { $inc: { quantity: -qty } },
+                    { new: true }
+                );
+
+                if (!updatedProduct) {
+                    await restoreOrderStock(reserved);
+                    const existing = await Product.findById(productId);
+                    const msg = existing
+                        ? `Insufficient stock for ${existing.name}. Available: ${existing.quantity}.`
+                        : "One or more products in your cart are no longer available.";
+                    return res.status(400).json({ success: false, message: msg });
+                }
+
+                reserved.push({ product: updatedProduct._id, quantity: qty });
+                orderItems.push({
+                    product: updatedProduct._id,
+                    name: updatedProduct.name,
+                    quantity: qty,
+                    price: updatedProduct.price,
+                    image: updatedProduct.image || "",
+                    unit: updatedProduct.unit || "1 unit"
+                });
+                itemsTotal += updatedProduct.price * qty;
+            }
+
+            if (orderItems.length === 0) {
+                return res.status(400).json({ success: false, message: "No valid products in cart available for order." });
+            }
+
+            const newOrder = await Order.create({
+                user: req.user.userId,
+                items: orderItems,
+                totalAmount: itemsTotal + 2,
+                address: deliveryAddress,
+                status: "placed",
+                paymentStatus: "pending"
             });
 
-            itemsTotal += price * qty;
-        }
+            if (cart) {
+                cart.items = [];
+                cart.totalPrice = 0;
+                await cart.save();
+            }
 
-        if (orderItems.length === 0) {
-            return res.status(400).json({
-                success: false,
-                message: "No valid products in cart available for order."
+            return res.status(201).json({
+                success: true,
+                message: "Order placed successfully! Delivery partner will be assigned shortly.",
+                data: newOrder
             });
+        } catch (error) {
+            await restoreOrderStock(reserved);
+            next(error);
         }
+    },
 
-        // 4. Calculate total amount (Items Total + ₹2 handling fee)
-        const totalAmount = itemsTotal + 2;
+    cancelOrder: async (req, res, next) => {
+        try {
+            if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+                return res.status(400).json({ success: false, message: "Invalid order ID." });
+            }
 
-        // 5. Create Order document in MongoDB
-        const newOrder = new Order({
-            user: req.user.userId,
-            items: orderItems,
-            totalAmount,
-            address: deliveryAddress,
-            status: "placed",
-            paymentStatus: "pending"
-        });
+            const order = await Order.findOne({ _id: req.params.id, user: req.user.userId });
+            if (!order) return res.status(404).json({ success: false, message: "Order not found." });
 
-        await newOrder.save();
+            if (["delivered", "cancelled"].includes(order.status)) {
+                return res.status(400).json({ success: false, message: `Order cannot be cancelled as it is already ${order.status}.` });
+            }
 
-        // 6. Clear user cart in MongoDB
-        if (cart) {
-            cart.items = [];
-            cart.totalPrice = 0;
-            await cart.save();
+            order.status = "cancelled";
+            await order.save();
+            await restoreOrderStock(order.items);
+
+            return res.status(200).json({ success: true, message: "Order cancelled and stock restored.", data: order });
+        } catch (error) {
+            next(error);
         }
+    },
 
-        // 7. Return successful response
-        return res.status(201).json({
-            success: true,
-            message: "Order placed successfully! Delivery partner will be assigned shortly.",
-            data: newOrder
-        });
-    } catch (error) {
-        console.error("Order creation error:", error);
-        return res.status(500).json({ success: false, message: error.message });
-    }
-};
+    getAdminDashboard: async (req, res, next) => {
+        try {
+            const [products, categories, orders, deliveryUsers] = await Promise.all([
+                Product.find().populate("category").sort({ createdAt: -1 }),
+                Category.find().sort({ name: 1 }),
+                Order.find().populate("user", "name email").populate("deliveryUser", "name").sort({ createdAt: -1 }),
+                User.find({ role: "delivery" }).select("name email")
+            ]);
 
-// ----------------------------------------------------
-// PUT /orders/:id/cancel - Cancel Customer Order
-// ----------------------------------------------------
-const cancelOrder = async (req, res) => {
-    try {
-        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-            return res.status(400).json({ success: false, message: "Invalid order ID." });
-        }
+            const totalRevenue = orders
+                .filter((o) => o.status !== "cancelled")
+                .reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+            const activeOrders = orders.filter((o) => !["delivered", "cancelled"].includes(o.status)).length;
+            const lowStockCount = products.filter((p) => p.quantity <= 10).length;
 
-        const order = await Order.findOne({
-            _id: req.params.id,
-            user: req.user.userId
-        });
-
-        if (!order) {
-            return res.status(404).json({ success: false, message: "Order not found." });
-        }
-
-        if (["delivered", "cancelled"].includes(order.status)) {
-            return res.status(400).json({
-                success: false,
-                message: `Order cannot be cancelled as it is already ${order.status}.`
+            res.render("admin", {
+                user: req.user,
+                products,
+                categories,
+                orders,
+                deliveryUsers,
+                stats: { totalRevenue, activeOrders, lowStockCount },
+                cartCount: 0,
+                title: "Admin Dashboard - Blinkit"
             });
+        } catch (error) {
+            next(error);
         }
+    },
 
-        order.status = "cancelled";
-        await order.save();
+    adminUpdateOrderStatus: async (req, res, next) => {
+        try {
+            if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+                return res.status(400).json({ success: false, message: "Invalid order ID." });
+            }
 
-        return res.status(200).json({
-            success: true,
-            message: "Order cancelled successfully.",
-            data: order
-        });
-    } catch (error) {
-        return res.status(500).json({ success: false, message: error.message });
+            const order = await Order.findById(req.params.id);
+            if (!order) return res.status(404).json({ success: false, message: "Order not found." });
+
+            const { status, paymentStatus, deliveryUser } = req.body;
+            if (status && !VALID_ORDER_STATUSES.includes(status)) {
+                return res.status(400).json({ success: false, message: "Invalid order status." });
+            }
+            if (paymentStatus && !VALID_PAYMENT_STATUSES.includes(paymentStatus)) {
+                return res.status(400).json({ success: false, message: "Invalid payment status." });
+            }
+
+            const wasCancelled = order.status === "cancelled";
+            if (status) order.status = status;
+            if (paymentStatus) order.paymentStatus = paymentStatus;
+
+            if (deliveryUser === "") {
+                order.deliveryUser = null;
+            } else if (deliveryUser && mongoose.Types.ObjectId.isValid(deliveryUser)) {
+                const rider = await User.findOne({ _id: deliveryUser, role: { $in: ["delivery", "admin"] } });
+                if (!rider) return res.status(400).json({ success: false, message: "Invalid delivery partner." });
+                order.deliveryUser = rider._id;
+            }
+
+            await order.save();
+            if (!wasCancelled && order.status === "cancelled") {
+                await restoreOrderStock(order.items);
+            }
+
+            return res.status(200).json({ success: true, message: "Order updated successfully.", data: order });
+        } catch (error) {
+            next(error);
+        }
+    },
+
+    getDeliveryDashboard: async (req, res, next) => {
+        try {
+            const filter =
+                req.user.role === "admin"
+                    ? { status: { $ne: "cancelled" } }
+                    : {
+                          $or: [
+                              { deliveryUser: req.user.userId },
+                              { deliveryUser: null, status: { $in: ["confirmed", "preparing", "out_for_delivery"] } }
+                          ]
+                      };
+
+            const orders = await Order.find(filter).populate("user", "name email address").sort({ createdAt: -1 });
+            res.render("delivery", { user: req.user, orders, cartCount: 0, title: "Delivery Partner Dashboard - Blinkit" });
+        } catch (error) {
+            next(error);
+        }
+    },
+
+    deliveryUpdateOrderStatus: async (req, res, next) => {
+        try {
+            if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+                return res.status(400).json({ success: false, message: "Invalid order ID." });
+            }
+
+            const { status } = req.body;
+            if (!["out_for_delivery", "delivered"].includes(status)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Delivery partners can only change status to 'out_for_delivery' or 'delivered'."
+                });
+            }
+
+            const order = await Order.findById(req.params.id);
+            if (!order) return res.status(404).json({ success: false, message: "Order not found." });
+
+            if (["delivered", "cancelled"].includes(order.status)) {
+                return res.status(400).json({ success: false, message: `Order is already ${order.status}.` });
+            }
+
+            if (order.deliveryUser && String(order.deliveryUser) !== String(req.user.userId) && req.user.role !== "admin") {
+                return res.status(403).json({ success: false, message: "This order is assigned to another delivery partner." });
+            }
+
+            if (!order.deliveryUser) order.deliveryUser = req.user.userId;
+            order.status = status;
+            if (status === "delivered") order.paymentStatus = "paid";
+
+            await order.save();
+            return res.status(200).json({ success: true, message: `Order marked as ${status}!`, data: order });
+        } catch (error) {
+            next(error);
+        }
     }
 };
 
-// ----------------------------------------------------
-// GET /admin - Admin Dashboard View (Admin Only)
-// ----------------------------------------------------
-const getAdminDashboard = async (req, res) => {
-    try {
-        const products = await Product.find().populate("category").sort({ createdAt: -1 });
-        const categories = await Category.find().sort({ name: 1 });
-        const orders = await Order.find()
-            .populate("user", "name email")
-            .populate("deliveryUser", "name")
-            .sort({ createdAt: -1 });
-
-        const deliveryUsers = await User.find({ role: "delivery" }).select("name email");
-
-        res.render("admin", {
-            user: req.user,
-            products,
-            categories,
-            orders,
-            deliveryUsers,
-            cartCount: 0,
-            title: "Admin Dashboard - Blinkit"
-        });
-    } catch (error) {
-        console.error("Admin dashboard error:", error);
-        res.status(500).redirect("/");
-    }
-};
-
-// ----------------------------------------------------
-// PUT /admin/orders/:id/status - Admin Update Order Status
-// ----------------------------------------------------
-const adminUpdateOrderStatus = async (req, res) => {
-    try {
-        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-            return res.status(400).json({ success: false, message: "Invalid order ID." });
-        }
-
-        const { status, paymentStatus, deliveryUser } = req.body;
-
-        const updateData = {};
-        if (status) updateData.status = status;
-        if (paymentStatus) updateData.paymentStatus = paymentStatus;
-        if (deliveryUser && mongoose.Types.ObjectId.isValid(deliveryUser)) {
-            updateData.deliveryUser = deliveryUser;
-        }
-
-        const updatedOrder = await Order.findByIdAndUpdate(
-            req.params.id,
-            updateData,
-            { new: true }
-        );
-
-        if (!updatedOrder) {
-            return res.status(404).json({ success: false, message: "Order not found." });
-        }
-
-        return res.status(200).json({
-            success: true,
-            message: "Order updated successfully.",
-            data: updatedOrder
-        });
-    } catch (error) {
-        return res.status(500).json({ success: false, message: error.message });
-    }
-};
-
-// ----------------------------------------------------
-// GET /delivery - Delivery Partner Dashboard View
-// ----------------------------------------------------
-const getDeliveryDashboard = async (req, res) => {
-    try {
-        // Show orders assigned to this rider OR all unassigned orders ready for delivery
-        const orders = await Order.find({
-            $or: [
-                { deliveryUser: req.user.userId },
-                { deliveryUser: null, status: { $in: ["confirmed", "preparing", "out_for_delivery"] } }
-            ]
-        })
-            .populate("user", "name email address")
-            .sort({ createdAt: -1 });
-
-        res.render("delivery", {
-            user: req.user,
-            orders,
-            cartCount: 0,
-            title: "Delivery Partner Dashboard - Blinkit"
-        });
-    } catch (error) {
-        console.error("Delivery dashboard error:", error);
-        res.status(500).redirect("/");
-    }
-};
-
-// ----------------------------------------------------
-// PUT /delivery/orders/:id/status - Delivery Partner Update Status
-// ----------------------------------------------------
-const deliveryUpdateOrderStatus = async (req, res) => {
-    try {
-        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-            return res.status(400).json({ success: false, message: "Invalid order ID." });
-        }
-
-        const { status } = req.body;
-        const validStatuses = ["out_for_delivery", "delivered"];
-
-        if (!validStatuses.includes(status)) {
-            return res.status(400).json({
-                success: false,
-                message: "Delivery partners can only change status to 'out_for_delivery' or 'delivered'."
-            });
-        }
-
-        const order = await Order.findById(req.params.id);
-        if (!order) {
-            return res.status(404).json({ success: false, message: "Order not found." });
-        }
-
-        // Assign to this rider if not already assigned
-        if (!order.deliveryUser) {
-            order.deliveryUser = req.user.userId;
-        }
-
-        order.status = status;
-        if (status === "delivered") {
-            order.paymentStatus = "paid"; // Cash/Online on delivery marked as paid
-        }
-
-        await order.save();
-
-        return res.status(200).json({
-            success: true,
-            message: `Order marked as ${status}!`,
-            data: order
-        });
-    } catch (error) {
-        return res.status(500).json({ success: false, message: error.message });
-    }
-};
-
-module.exports = {
-    getCheckoutPage,
-    getMyOrdersPage,
-    createOrder,
-    cancelOrder,
-    getAdminDashboard,
-    adminUpdateOrderStatus,
-    getDeliveryDashboard,
-    deliveryUpdateOrderStatus
-};
+module.exports = orderController;

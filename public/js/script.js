@@ -1,750 +1,540 @@
-// =========================================================================
-// BLINKIT CLIENT-SIDE JAVASCRIPT
-// Product Card Quantity Stepper Controls & Browser LocalStorage Cart
-// =========================================================================
+const CART_KEY = "blinkit_cart";
+const FALLBACK_IMG = "https://images.unsplash.com/photo-1542838132-92c53300491e?w=500&auto=format&fit=crop&q=60";
 
-// LocalStorage Cart Key
-const CART_STORAGE_KEY = "blinkit_cart";
-
-// --- LocalStorage Cart Helpers ---
-function loadCartFromStorage() {
-    try {
-        const stored = localStorage.getItem(CART_STORAGE_KEY);
-        if (stored) {
-            const parsed = JSON.parse(stored);
-            if (Array.isArray(parsed)) {
-                return parsed;
-            }
-        }
-    } catch (e) {
-        console.error("Failed to load cart from localStorage:", e);
-    }
-    return [];
+function escapeHtml(str) {
+    return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
 }
 
-function saveCartToStorage(cart) {
+function loadCart() {
     try {
-        localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
-    } catch (e) {
-        console.error("Failed to save cart to localStorage:", e);
+        const parsed = JSON.parse(localStorage.getItem(CART_KEY) || "[]");
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
     }
 }
 
-function clearCartStorage() {
-    try {
-        localStorage.removeItem(CART_STORAGE_KEY);
-    } catch (e) {
-        console.error("Failed to remove cart from localStorage:", e);
-    }
+function saveCart(cart) {
+    localStorage.setItem(CART_KEY, JSON.stringify(cart));
 }
 
-// Global In-Memory Cart State (Loaded from browser localStorage)
-window.userCart = loadCartFromStorage();
+window.userCart = loadCart();
 
-// Check if user is currently logged in via navbar session link
-function isUserLoggedIn() {
+function isLoggedIn() {
     return document.querySelector('a[href="/logout"]') !== null;
 }
 
-// --- 1. Toast Notification Utility ---
 function showToast(message, type = "success") {
-    let container = document.getElementById("toast-container");
-    if (!container) {
-        container = document.createElement("div");
-        container.id = "toast-container";
-        document.body.appendChild(container);
+    let box = document.getElementById("toast-container");
+    if (!box) {
+        box = document.createElement("div");
+        box.id = "toast-container";
+        document.body.appendChild(box);
     }
-
     const toast = document.createElement("div");
     toast.className = `toast toast-${type}`;
-    toast.innerHTML = `<span>${type === "success" ? "✓" : "⚠️"}</span> <span>${message}</span>`;
-
-    container.appendChild(toast);
-
-    // Automatically remove toast after 3.5 seconds
-    setTimeout(() => {
-        toast.style.opacity = "0";
-        toast.style.transform = "translateX(100%)";
-        toast.style.transition = "all 0.3s ease";
-        setTimeout(() => toast.remove(), 300);
-    }, 3500);
+    toast.innerHTML = `<span>${type === "success" ? "✓" : "⚠️"}</span> <span>${escapeHtml(message)}</span>`;
+    box.appendChild(toast);
+    setTimeout(() => toast.remove(), 3500);
 }
 
-// --- 2. Calculate Total Number of Items in Cart ---
-function getCartTotalItemCount() {
-    if (!Array.isArray(window.userCart)) return 0;
+function showModal(title, bodyHtml, footerHtml) {
+    let modal = document.getElementById("blinkitModal");
+    if (!modal) {
+        modal = document.createElement("div");
+        modal.id = "blinkitModal";
+        modal.className = "modal-backdrop";
+        modal.innerHTML = `
+            <div class="modal-box" role="dialog" aria-modal="true">
+                <div class="modal-header">
+                    <h3 id="blinkitModalTitle" style="font-weight:800;"></h3>
+                    <button type="button" class="btn-add" data-modal-close style="padding:0.25rem 0.6rem;">✕</button>
+                </div>
+                <div id="blinkitModalBody" class="modal-body"></div>
+                <div id="blinkitModalFooter" class="modal-footer"></div>
+            </div>`;
+        document.body.appendChild(modal);
+    }
+    document.getElementById("blinkitModalTitle").textContent = title;
+    document.getElementById("blinkitModalBody").innerHTML = bodyHtml;
+    document.getElementById("blinkitModalFooter").innerHTML = footerHtml;
+    modal.classList.add("open");
+}
+
+function closeModal() {
+    document.getElementById("blinkitModal")?.classList.remove("open");
+}
+
+function confirmDialog(title, message, onConfirm) {
+    showModal(
+        title,
+        `<p style="color:var(--text-muted);">${escapeHtml(message)}</p>`,
+        `<button type="button" class="btn-add" data-modal-close>Cancel</button>
+         <button type="button" id="blinkitConfirmBtn" class="btn-primary" style="width:auto; padding:0.45rem 1rem; background:#ef4444;">Confirm</button>`
+    );
+    document.getElementById("blinkitConfirmBtn").onclick = () => {
+        closeModal();
+        onConfirm();
+    };
+}
+
+function getCartCount() {
     return window.userCart.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
 }
 
-// --- 3. Update Navbar Cart Badge ---
-function updateNavbarCartCount() {
-    const totalCount = getCartTotalItemCount();
-    const badges = document.querySelectorAll(".cart-badge");
-    badges.forEach((b) => {
-        b.textContent = `${totalCount} items`;
-    });
-}
+function syncCartUI() {
+    const count = getCartCount();
+    document.querySelectorAll(".cart-badge").forEach((b) => (b.textContent = `${count} items`));
 
-// --- 4. Synchronize Product Cards UI Steppers ---
-function syncProductCardsUI() {
-    const actionContainers = document.querySelectorAll(".product-cart-action");
+    document.querySelectorAll(".product-cart-action").forEach((box) => {
+        const id = box.dataset.productId;
+        const stock = Number(box.dataset.stock) || 0;
+        const available = box.dataset.available !== "false";
+        if (!id) return;
 
-    actionContainers.forEach((container) => {
-        const productId = container.dataset.productId;
-        const stock = Number(container.dataset.stock) || 100;
-
-        if (!productId) return;
-
-        // Find item in window.userCart
-        const cartItem = window.userCart.find((item) => {
-            if (!item) return false;
-            const pId = item.productId || (item.product ? (item.product._id || item.product) : null);
-            return pId === productId;
-        });
-
-        const currentQty = cartItem ? Number(cartItem.quantity) : 0;
-
-        if (currentQty > 0) {
-            // Render [ − qty + ] stepper control
-            const isStockExhausted = currentQty >= stock;
-            container.innerHTML = `
-                <div class="qty-control card-qty-control">
-                    <button class="qty-btn" onclick="handleDecreaseQty('${productId}')" title="Decrease quantity">-</button>
-                    <span class="qty-number">${currentQty}</span>
-                    <button class="qty-btn" onclick="handleIncreaseQty('${productId}', ${stock})" ${isStockExhausted ? "disabled" : ""} title="${isStockExhausted ? 'Max stock reached' : 'Increase quantity'}">+</button>
-                </div>
-            `;
-        } else {
-            // Render [ ADD ] button
-            container.innerHTML = `
-                <button class="btn-add" onclick="handleAddToCart('${productId}')">ADD</button>
-            `;
-        }
-    });
-}
-
-// --- 5. Load Cart from Browser LocalStorage ---
-function fetchUserCart() {
-    window.userCart = loadCartFromStorage();
-    updateNavbarCartCount();
-    syncProductCardsUI();
-
-    if (document.getElementById("cart-page-container")) {
-        renderCartPage();
-    }
-    if (document.getElementById("checkout-page-container")) {
-        renderCheckoutPage();
-    }
-}
-
-// --- 6. Handle ADD Click ---
-function handleAddToCart(productId) {
-    if (!productId) return;
-
-    // Cart operations are for logged-in users
-    if (!isUserLoggedIn()) {
-        showToast("Please log in to add items to your cart.", "error");
-        setTimeout(() => {
-            window.location.href = "/login";
-        }, 1200);
-        return;
-    }
-
-    const container = document.querySelector(`.product-cart-action[data-product-id="${productId}"]`);
-    const stock = Number(container ? container.dataset.stock : 100) || 100;
-
-    // Check if product already exists in localStorage cart
-    const existingItem = window.userCart.find((item) => {
-        if (!item) return false;
-        const pId = item.productId || (item.product ? (item.product._id || item.product) : null);
-        return pId === productId;
-    });
-
-    if (existingItem) {
-        const currentQty = Number(existingItem.quantity) || 0;
-        if (currentQty >= stock) {
-            showToast(`Only ${stock} units available in stock.`, "error");
+        if (!available || stock <= 0) {
+            box.innerHTML = `<span style="color:#ef4444; font-size:0.8rem; font-weight:700;">Out of Stock</span>`;
             return;
         }
-        existingItem.quantity = currentQty + 1;
-    } else {
-        // Extract product details from DOM dataset or fallback card elements
-        let name = "Grocery Item";
-        let price = 0;
-        let image = "https://images.unsplash.com/photo-1542838132-92c53300491e?w=500&auto=format&fit=crop&q=60";
-        let unit = "1 unit";
 
-        if (container) {
-            if (container.dataset.productName) name = container.dataset.productName;
-            if (container.dataset.productPrice) price = Number(container.dataset.productPrice) || 0;
-            if (container.dataset.productImage) image = container.dataset.productImage;
-            if (container.dataset.productUnit) unit = container.dataset.productUnit;
+        const item = window.userCart.find((i) => i.productId === id);
+        const qty = item ? Number(item.quantity) : 0;
+        if (qty > 0) {
+            box.innerHTML = `
+                <div class="qty-control card-qty-control">
+                    <button type="button" class="qty-btn" data-qty-dec="${escapeHtml(id)}">-</button>
+                    <span class="qty-number">${qty}</span>
+                    <button type="button" class="qty-btn" data-qty-inc="${escapeHtml(id)}" data-stock="${stock}" ${qty >= stock ? "disabled" : ""}>+</button>
+                </div>`;
+        } else {
+            box.innerHTML = `<button type="button" class="btn-add" data-add-cart="${escapeHtml(id)}">ADD</button>`;
         }
-
-        if (!container || !container.dataset.productName) {
-            const card = container ? container.closest(".product-card") : null;
-            if (card) {
-                const nameEl = card.querySelector(".product-name");
-                if (nameEl) name = nameEl.textContent.trim();
-                const priceEl = card.querySelector(".product-price");
-                if (priceEl) {
-                    const parsedPrice = Number(priceEl.textContent.replace(/[^0-9.]/g, ""));
-                    if (!isNaN(parsedPrice)) price = parsedPrice;
-                }
-                const imgEl = card.querySelector("img");
-                if (imgEl && imgEl.src) image = imgEl.src;
-                const unitEl = card.querySelector(".product-unit");
-                if (unitEl) unit = unitEl.textContent.trim();
-            }
-        }
-
-        window.userCart.push({
-            productId,
-            name,
-            price,
-            image,
-            unit,
-            stock,
-            quantity: 1,
-            product: {
-                _id: productId,
-                name,
-                price,
-                image,
-                unit,
-                quantity: stock
-            }
-        });
-    }
-
-    saveCartToStorage(window.userCart);
-    updateNavbarCartCount();
-    syncProductCardsUI();
-    showToast("Added to cart! 🛒", "success");
-
-    if (document.getElementById("cart-page-container")) {
-        renderCartPage();
-    }
-    if (document.getElementById("checkout-page-container")) {
-        renderCheckoutPage();
-    }
-}
-
-// Backward compatibility alias
-function addToCart(productId) {
-    handleAddToCart(productId);
-}
-
-// --- 7. Handle (+) Click ---
-function handleIncreaseQty(productId, stock) {
-    if (!productId) return;
-
-    const cartItem = window.userCart.find((item) => {
-        if (!item) return false;
-        const pId = item.productId || (item.product ? (item.product._id || item.product) : null);
-        return pId === productId;
     });
 
-    if (!cartItem) return;
+    if (document.getElementById("cart-page-container")) renderCartPage();
+    if (document.getElementById("checkout-page-container")) renderCheckoutPage();
+}
 
-    const currentQty = Number(cartItem.quantity) || 0;
-    const maxStock = Number(stock) || Number(cartItem.stock) || 100;
-    const targetQty = currentQty + 1;
-
-    if (targetQty > maxStock) {
-        showToast(`Only ${maxStock} units available in stock.`, "error");
+function handleAddToCart(productId) {
+    if (!isLoggedIn()) {
+        showToast("Please log in to add items to your cart.", "error");
+        setTimeout(() => (window.location.href = "/login"), 1000);
         return;
     }
 
-    cartItem.quantity = targetQty;
-    saveCartToStorage(window.userCart);
-    updateNavbarCartCount();
-    syncProductCardsUI();
+    const box = document.querySelector(`.product-cart-action[data-product-id="${productId}"]`);
+    const stock = Number(box?.dataset.stock) || 100;
+    const existing = window.userCart.find((i) => i.productId === productId);
 
-    if (document.getElementById("cart-page-container")) {
-        renderCartPage();
-    }
-    if (document.getElementById("checkout-page-container")) {
-        renderCheckoutPage();
-    }
-}
-
-// --- 8. Handle (−) Click ---
-function handleDecreaseQty(productId) {
-    if (!productId) return;
-
-    const itemIndex = window.userCart.findIndex((item) => {
-        if (!item) return false;
-        const pId = item.productId || (item.product ? (item.product._id || item.product) : null);
-        return pId === productId;
-    });
-
-    if (itemIndex === -1) return;
-
-    const currentQty = Number(window.userCart[itemIndex].quantity) || 1;
-    const targetQty = currentQty - 1;
-
-    if (targetQty <= 0) {
-        window.userCart.splice(itemIndex, 1);
+    if (existing) {
+        if (existing.quantity >= stock) return showToast(`Only ${stock} units available in stock.`, "error");
+        existing.quantity += 1;
     } else {
-        window.userCart[itemIndex].quantity = targetQty;
+        window.userCart.push({
+            productId,
+            name: box?.dataset.productName || "Grocery Item",
+            price: Number(box?.dataset.productPrice) || 0,
+            image: box?.dataset.productImage || FALLBACK_IMG,
+            unit: box?.dataset.productUnit || "1 unit",
+            stock,
+            quantity: 1
+        });
     }
 
-    saveCartToStorage(window.userCart);
-    updateNavbarCartCount();
-    syncProductCardsUI();
-
-    if (document.getElementById("cart-page-container")) {
-        renderCartPage();
-    }
-    if (document.getElementById("checkout-page-container")) {
-        renderCheckoutPage();
-    }
+    saveCart(window.userCart);
+    syncCartUI();
+    showToast("Added to cart! 🛒");
 }
 
-// --- 9. Remove Cart Item (Cart Page) ---
+function changeQty(productId, delta, stockOverride) {
+    const idx = window.userCart.findIndex((i) => i.productId === productId);
+    if (idx === -1) return;
+
+    const item = window.userCart[idx];
+    const maxStock = Number(stockOverride) || Number(item.stock) || 100;
+    const nextQty = item.quantity + delta;
+
+    if (nextQty > maxStock) return showToast(`Only ${maxStock} units available in stock.`, "error");
+    if (nextQty <= 0) window.userCart.splice(idx, 1);
+    else item.quantity = nextQty;
+
+    saveCart(window.userCart);
+    syncCartUI();
+}
+
 function removeCartItem(productId) {
-    if (!productId) return;
-
-    window.userCart = window.userCart.filter((item) => {
-        if (!item) return false;
-        const pId = item.productId || (item.product ? (item.product._id || item.product) : null);
-        return pId !== productId;
-    });
-
-    saveCartToStorage(window.userCart);
-    updateNavbarCartCount();
-    syncProductCardsUI();
-    showToast("Item removed from cart.", "success");
-
-    if (document.getElementById("cart-page-container")) {
-        renderCartPage();
-    }
-    if (document.getElementById("checkout-page-container")) {
-        renderCheckoutPage();
-    }
+    window.userCart = window.userCart.filter((i) => i.productId !== productId);
+    saveCart(window.userCart);
+    syncCartUI();
+    showToast("Item removed from cart.");
 }
 
-// --- 10. Clear Entire Cart ---
 function clearCart() {
-    if (!confirm("Clear all items from your cart?")) return;
-
-    window.userCart = [];
-    clearCartStorage();
-    updateNavbarCartCount();
-    syncProductCardsUI();
-    showToast("Cart cleared successfully.", "success");
-
-    if (document.getElementById("cart-page-container")) {
-        renderCartPage();
-    }
-    if (document.getElementById("checkout-page-container")) {
-        renderCheckoutPage();
-    }
+    confirmDialog("Clear Cart", "Remove all items from your cart?", () => {
+        window.userCart = [];
+        localStorage.removeItem(CART_KEY);
+        syncCartUI();
+        showToast("Cart cleared.");
+    });
 }
 
-// --- 11. Render Cart Page UI Dynamically ---
 function renderCartPage() {
     const container = document.getElementById("cart-page-container");
     if (!container) return;
 
-    const cart = window.userCart || [];
-    const totalItems = getCartTotalItemCount();
-
-    if (!cart || cart.length === 0) {
+    const cart = window.userCart;
+    if (!cart.length) {
         container.innerHTML = `
-            <div style="background: #ffffff; border: 1px solid var(--border-color); border-radius: var(--border-radius-lg); padding: 4rem 2rem; text-align: center; max-width: 550px; margin: 3rem auto;">
-                <div style="font-size: 4rem; margin-bottom: 1rem;">🛒</div>
-                <h2 style="font-size: 1.5rem; font-weight: 800; margin-bottom: 0.5rem;">Your Cart is Empty</h2>
-                <p style="color: var(--text-muted); font-size: 0.95rem; margin-bottom: 2rem;">
-                    Looks like you haven't added any groceries to your cart yet.
-                </p>
-                <a href="/products" class="btn-primary" style="width: auto; padding: 0.85rem 2rem; display: inline-block;">
-                    Explore Products
-                </a>
-            </div>
-        `;
+            <div style="background:#fff; border:1px solid var(--border-color); border-radius:var(--border-radius-lg); padding:4rem 2rem; text-align:center; max-width:550px; margin:3rem auto;">
+                <div style="font-size:4rem; margin-bottom:1rem;">🛒</div>
+                <h2 style="font-size:1.5rem; font-weight:800; margin-bottom:0.5rem;">Your Cart is Empty</h2>
+                <p style="color:var(--text-muted); margin-bottom:2rem;">Looks like you haven't added any groceries yet.</p>
+                <a href="/products" class="btn-primary" style="width:auto; padding:0.85rem 2rem;">Explore Products</a>
+            </div>`;
         return;
     }
 
-    const itemsTotal = cart.reduce((sum, item) => sum + ((Number(item.price) || 0) * (Number(item.quantity) || 0)), 0);
-    const handlingCharge = 2;
-    const grandTotal = itemsTotal + handlingCharge;
+    const itemsTotal = cart.reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.quantity) || 0), 0);
+    const grandTotal = itemsTotal + 2;
 
-    const itemsHtml = cart.map((item) => {
-        const prod = item.product || {};
-        const pId = prod._id || item.productId || item.product;
-        const pName = prod.name || item.name || "Grocery Item";
-        const pPrice = Number(item.price) || Number(prod.price) || 0;
-        const pImg = prod.image || item.image || "https://images.unsplash.com/photo-1542838132-92c53300491e?w=500&auto=format&fit=crop&q=60";
-        const pUnit = prod.unit || item.unit || "1 unit";
-        const qty = Number(item.quantity) || 1;
-
-        return `
-            <div class="cart-item">
-                <div class="cart-item-info">
-                    <img 
-                        src="${pImg}" 
-                        alt="${pName}" 
-                        class="cart-item-img"
-                        onerror="this.src='https://images.unsplash.com/photo-1542838132-92c53300491e?w=500&auto=format&fit=crop&q=60'"
-                    >
-                    <div>
-                        <div class="cart-item-title">${pName}</div>
-                        <div class="cart-item-price">
-                            ${pUnit} • ₹${pPrice} each
-                        </div>
-                    </div>
-                </div>
-
-                <div style="display: flex; align-items: center; gap: 1rem;">
-                    <div class="qty-control">
-                        <button class="qty-btn" onclick="handleDecreaseQty('${pId}')">-</button>
-                        <span class="qty-number">${qty}</span>
-                        <button class="qty-btn" onclick="handleIncreaseQty('${pId}', ${prod.quantity || 100})">+</button>
-                    </div>
-
-                    <div style="font-weight: 800; min-width: 60px; text-align: right;">
-                        ₹${pPrice * qty}
-                    </div>
-
-                    <button 
-                        onclick="removeCartItem('${pId}')" 
-                        style="background: transparent; border: none; color: var(--text-light); cursor: pointer; font-size: 1.1rem;"
-                        title="Remove Item"
-                    >
-                        🗑️
-                    </button>
+    const rows = cart.map((item) => `
+        <div class="cart-item">
+            <div class="cart-item-info">
+                <img src="${escapeHtml(item.image || FALLBACK_IMG)}" alt="${escapeHtml(item.name)}" class="cart-item-img">
+                <div>
+                    <div class="cart-item-title">${escapeHtml(item.name)}</div>
+                    <div class="cart-item-price">${escapeHtml(item.unit)} • ₹${item.price} each</div>
                 </div>
             </div>
-        `;
-    }).join("");
+            <div style="display:flex; align-items:center; gap:1rem;">
+                <div class="qty-control">
+                    <button type="button" class="qty-btn" data-qty-dec="${escapeHtml(item.productId)}">-</button>
+                    <span class="qty-number">${item.quantity}</span>
+                    <button type="button" class="qty-btn" data-qty-inc="${escapeHtml(item.productId)}" data-stock="${item.stock || 100}">+</button>
+                </div>
+                <div style="font-weight:800; min-width:60px; text-align:right;">₹${item.price * item.quantity}</div>
+                <button type="button" data-remove-cart="${escapeHtml(item.productId)}" style="background:transparent; border:none; cursor:pointer; font-size:1.1rem;" title="Remove">🗑️</button>
+            </div>
+        </div>`).join("");
 
     container.innerHTML = `
         <div class="cart-layout">
-            <!-- Left: Cart Items List -->
             <div class="cart-items-card">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--border-color);">
-                    <span style="font-weight: 700; color: var(--text-muted); font-size: 0.9rem;">
-                        ${totalItems} Items in Cart
-                    </span>
-                    <button 
-                        onclick="clearCart()" 
-                        style="background: transparent; border: none; color: #ef4444; font-size: 0.85rem; font-weight: 700; cursor: pointer;"
-                    >
-                        Clear Cart ✕
-                    </button>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; padding-bottom:0.75rem; border-bottom:1px solid var(--border-color);">
+                    <span style="font-weight:700; color:var(--text-muted);">${getCartCount()} Items in Cart</span>
+                    <button type="button" id="clearCartBtn" style="background:transparent; border:none; color:#ef4444; font-weight:700; cursor:pointer;">Clear Cart ✕</button>
                 </div>
-
-                ${itemsHtml}
+                ${rows}
             </div>
-
-            <!-- Right: Bill Summary & Checkout -->
             <div>
                 <div class="bill-summary-card">
-                    <h3 style="font-size: 1.15rem; font-weight: 800; margin-bottom: 1.25rem;">Bill Summary</h3>
-                    
-                    <div class="bill-row">
-                        <span>Item Total</span>
-                        <span>₹${itemsTotal}</span>
-                    </div>
-                    
-                    <div class="bill-row">
-                        <span>Delivery Partner Fee</span>
-                        <span style="color: var(--primary-color); font-weight: 700;">FREE</span>
-                    </div>
-
-                    <div class="bill-row">
-                        <span>Handling Charge</span>
-                        <span>₹${handlingCharge}</span>
-                    </div>
-
-                    <div class="bill-row bill-total">
-                        <span>Grand Total</span>
-                        <span>₹${grandTotal}</span>
-                    </div>
-
-                    <div style="margin-top: 1.5rem;">
-                        <a href="/checkout" class="btn-primary">
-                            Proceed to Checkout →
-                        </a>
-                    </div>
+                    <h3 style="font-size:1.15rem; font-weight:800; margin-bottom:1.25rem;">Bill Summary</h3>
+                    <div class="bill-row"><span>Item Total</span><span>₹${itemsTotal}</span></div>
+                    <div class="bill-row"><span>Delivery Fee</span><span style="color:var(--primary-color); font-weight:700;">FREE</span></div>
+                    <div class="bill-row"><span>Handling Charge</span><span>₹2</span></div>
+                    <div class="bill-row bill-total"><span>Grand Total</span><span>₹${grandTotal}</span></div>
+                    <div style="margin-top:1.5rem;"><a href="/checkout" class="btn-primary">Proceed to Checkout →</a></div>
                 </div>
             </div>
-        </div>
-    `;
+        </div>`;
 }
 
-// --- 12. Render Checkout Page UI Dynamically ---
 function renderCheckoutPage() {
     const container = document.getElementById("checkout-page-container");
     if (!container) return;
 
-    const cart = window.userCart || [];
-    if (!cart || cart.length === 0) {
-        window.location.href = "/cart";
-        return;
-    }
+    const cart = window.userCart;
+    if (!cart.length) return (window.location.href = "/cart");
 
-    const itemsTotal = cart.reduce((sum, item) => sum + ((Number(item.price) || 0) * (Number(item.quantity) || 0)), 0);
-    const handlingCharge = 2;
-    const grandTotal = itemsTotal + handlingCharge;
-
-    const orderItemsHtml = cart.map((item) => {
-        const prod = item.product || {};
-        const pName = prod.name || item.name || "Grocery Item";
-        const pPrice = Number(item.price) || Number(prod.price) || 0;
-        const pImg = prod.image || item.image || "https://images.unsplash.com/photo-1542838132-92c53300491e?w=500&auto=format&fit=crop&q=60";
-        const qty = Number(item.quantity) || 1;
-
-        return `
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.75rem 0; border-bottom: 1px dashed var(--border-color);">
-                <div style="display: flex; align-items: center; gap: 0.75rem;">
-                    <img src="${pImg}" style="width: 45px; height: 45px; object-fit: contain; border-radius: 4px; background: #fafafa;">
+    const itemsTotal = cart.reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.quantity) || 0), 0);
+    const itemsBox = document.getElementById("checkout-order-items");
+    if (itemsBox) {
+        itemsBox.innerHTML = cart.map((item) => `
+            <div style="display:flex; justify-content:space-between; align-items:center; padding:0.75rem 0; border-bottom:1px dashed var(--border-color);">
+                <div style="display:flex; align-items:center; gap:0.75rem;">
+                    <img src="${escapeHtml(item.image || FALLBACK_IMG)}" style="width:45px; height:45px; object-fit:contain; border-radius:4px;">
                     <div>
-                        <div style="font-weight: 700; font-size: 0.9rem;">${pName}</div>
-                        <div style="font-size: 0.8rem; color: var(--text-muted);">Qty: ${qty} × ₹${pPrice}</div>
+                        <div style="font-weight:700; font-size:0.9rem;">${escapeHtml(item.name)}</div>
+                        <div style="font-size:0.8rem; color:var(--text-muted);">Qty: ${item.quantity} × ₹${item.price}</div>
                     </div>
                 </div>
-                <div style="font-weight: 800;">
-                    ₹${pPrice * qty}
-                </div>
-            </div>
-        `;
-    }).join("");
-
-    const orderItemsContainer = document.getElementById("checkout-order-items");
-    if (orderItemsContainer) {
-        orderItemsContainer.innerHTML = orderItemsHtml;
+                <div style="font-weight:800;">₹${item.price * item.quantity}</div>
+            </div>`).join("");
     }
 
-    const itemsCountElem = document.getElementById("checkout-items-count");
-    if (itemsCountElem) {
-        itemsCountElem.textContent = `(${getCartTotalItemCount()})`;
-    }
-
-    const totalElems = document.querySelectorAll(".checkout-grand-total");
-    totalElems.forEach((el) => (el.textContent = `₹${grandTotal}`));
-
-    const itemsTotalElems = document.querySelectorAll(".checkout-items-total");
-    itemsTotalElems.forEach((el) => (el.textContent = `₹${itemsTotal}`));
+    const countEl = document.getElementById("checkout-items-count");
+    if (countEl) countEl.textContent = `(${getCartCount()})`;
+    document.querySelectorAll(".checkout-items-total").forEach((el) => (el.textContent = `₹${itemsTotal}`));
+    document.querySelectorAll(".checkout-grand-total").forEach((el) => (el.textContent = `₹${itemsTotal + 2}`));
 }
 
-// --- 13. DOM Event Listeners & Form Handlers ---
+async function postJson(url, method, body) {
+    const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: body ? JSON.stringify(body) : undefined
+    });
+    return { ok: res.ok, data: await res.json() };
+}
+
 document.addEventListener("DOMContentLoaded", () => {
-    // A. Fetch cart from backend to sync state
-    fetchUserCart();
+    syncCartUI();
 
-    // B. Registration Form Submit Handler
-    const registerForm = document.getElementById("register-form");
-    if (registerForm) {
-        registerForm.addEventListener("submit", async (e) => {
-            e.preventDefault();
-            const submitBtn = registerForm.querySelector("button[type='submit']");
-            submitBtn.disabled = true;
-            submitBtn.textContent = "Creating Account...";
-
-            const payload = {
-                name: registerForm.name.value,
-                email: registerForm.email.value,
-                password: registerForm.password.value,
-                role: registerForm.role ? registerForm.role.value : "customer",
-                address: registerForm.address ? registerForm.address.value : ""
-            };
-
-            try {
-                const res = await fetch("/register", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(payload)
-                });
-
-                const data = await res.json();
-                if (data.success) {
-                    showToast(data.message, "success");
-                    setTimeout(() => {
-                        window.location.href = "/login";
-                    }, 1200);
-                } else {
-                    showToast(data.message || "Registration failed.", "error");
-                    submitBtn.disabled = false;
-                    submitBtn.textContent = "Register";
-                }
-            } catch (err) {
-                showToast("Network error. Please try again.", "error");
-                submitBtn.disabled = false;
-                submitBtn.textContent = "Register";
-            }
-        });
-    }
-
-    // C. Login Form Submit Handler
-    const loginForm = document.getElementById("login-form");
-    if (loginForm) {
-        loginForm.addEventListener("submit", async (e) => {
-            e.preventDefault();
-            const submitBtn = loginForm.querySelector("button[type='submit']");
-            submitBtn.disabled = true;
-            submitBtn.textContent = "Logging in...";
-
-            const payload = {
-                email: loginForm.email.value,
-                password: loginForm.password.value
-            };
-
-            try {
-                const res = await fetch("/login", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(payload)
-                });
-
-                const data = await res.json();
-                if (data.success) {
-                    showToast(data.message, "success");
-                    setTimeout(() => {
-                        window.location.href = data.data.redirectUrl || "/";
-                    }, 1000);
-                } else {
-                    showToast(data.message || "Login failed.", "error");
-                    submitBtn.disabled = false;
-                    submitBtn.textContent = "Log In";
-                }
-            } catch (err) {
-                showToast("Network error. Please try again.", "error");
-                submitBtn.disabled = false;
-                submitBtn.textContent = "Log In";
-            }
-        });
-    }
-
-    // D. Checkout Form Submit Handler
-    const checkoutForm = document.getElementById("checkout-form");
-    if (checkoutForm) {
-        checkoutForm.addEventListener("submit", async (e) => {
-            e.preventDefault();
-
-            if (!window.userCart || window.userCart.length === 0) {
-                showToast("Your cart is empty.", "error");
+    document.getElementById("register-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const btn = f.querySelector("button[type='submit']");
+        btn.disabled = true;
+        try {
+            const { ok, data } = await postJson("/register", "POST", {
+                name: f.name.value,
+                email: f.email.value,
+                password: f.password.value,
+                address: f.address.value
+            });
+            if (!ok || !data.success) {
+                showToast(data.message || "Registration failed.", "error");
+                btn.disabled = false;
                 return;
             }
+            showToast(data.message);
+            setTimeout(() => (window.location.href = "/login"), 1000);
+        } catch {
+            showToast("Network error.", "error");
+            btn.disabled = false;
+        }
+    });
 
-            const placeBtn = document.getElementById("place-order-btn");
-            if (placeBtn) {
-                placeBtn.disabled = true;
-                placeBtn.textContent = "Placing Order...";
+    document.getElementById("login-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const btn = f.querySelector("button[type='submit']");
+        btn.disabled = true;
+        try {
+            const { ok, data } = await postJson("/login", "POST", { email: f.email.value, password: f.password.value });
+            if (!ok || !data.success) {
+                showToast(data.message || "Login failed.", "error");
+                btn.disabled = false;
+                return;
             }
+            showToast(data.message);
+            setTimeout(() => (window.location.href = data.data.redirectUrl || "/"), 800);
+        } catch {
+            showToast("Network error.", "error");
+            btn.disabled = false;
+        }
+    });
 
-            const address = checkoutForm.deliveryAddress ? checkoutForm.deliveryAddress.value : "";
+    document.getElementById("profile-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const { ok, data } = await postJson("/profile", "PUT", { name: f.name.value, address: f.address.value });
+        if (ok && data.success) {
+            showToast(data.message);
+            setTimeout(() => window.location.reload(), 600);
+        } else {
+            showToast(data.message || "Profile update failed.", "error");
+        }
+    });
 
-            try {
-                const orderPayload = {
-                    address,
-                    items: window.userCart.map((item) => ({
-                        productId: item.productId || (item.product ? (item.product._id || item.product) : null),
-                        quantity: Number(item.quantity) || 1
-                    }))
-                };
+    document.getElementById("checkout-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!window.userCart.length) return showToast("Your cart is empty.", "error");
 
-                const res = await fetch("/orders", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(orderPayload)
-                });
-
-                const data = await res.json();
-                if (data.success) {
-                    window.userCart = [];
-                    clearCartStorage();
-                    updateNavbarCartCount();
-
-                    showToast("Order placed successfully! 🚀", "success");
-                    setTimeout(() => {
-                        window.location.href = "/orders";
-                    }, 1200);
-                } else {
-                    showToast(data.message || "Failed to place order.", "error");
-                    if (placeBtn) {
-                        placeBtn.disabled = false;
-                        placeBtn.textContent = "Place Order";
-                    }
-                }
-            } catch (err) {
-                showToast("Server error placing order.", "error");
-                if (placeBtn) {
-                    placeBtn.disabled = false;
-                    placeBtn.textContent = "Place Order";
-                }
+        const btn = document.getElementById("place-order-btn");
+        if (btn) btn.disabled = true;
+        try {
+            const { ok, data } = await postJson("/orders", "POST", {
+                address: e.target.deliveryAddress.value,
+                items: window.userCart.map((i) => ({ productId: i.productId, quantity: i.quantity }))
+            });
+            if (!ok || !data.success) {
+                showToast(data.message || "Order failed.", "error");
+                if (btn) btn.disabled = false;
+                return;
             }
-        });
-    }
+            window.userCart = [];
+            localStorage.removeItem(CART_KEY);
+            syncCartUI();
+            showToast("Order placed successfully! 🚀");
+            setTimeout(() => (window.location.href = "/orders"), 900);
+        } catch {
+            showToast("Server error placing order.", "error");
+            if (btn) btn.disabled = false;
+        }
+    });
 
-    // E. Clear localStorage cart on logout
-    const logoutLinks = document.querySelectorAll('a[href="/logout"]');
-    logoutLinks.forEach((link) => {
-        link.addEventListener("click", () => {
-            clearCartStorage();
+    document.getElementById("add-product-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const { ok, data } = await postJson("/products", "POST", {
+            name: f.name.value,
+            brand: f.brand.value,
+            category: f.category.value,
+            price: f.price.value,
+            quantity: f.quantity.value,
+            unit: f.unit.value,
+            image: f.image.value,
+            description: f.description.value
         });
+        if (ok && data.success) {
+            showToast(data.message);
+            setTimeout(() => window.location.reload(), 500);
+        } else {
+            showToast(data.message || "Failed to add product.", "error");
+        }
+    });
+
+    document.getElementById("add-category-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const { ok, data } = await postJson("/categories", "POST", {
+            name: f.name.value,
+            description: f.description.value,
+            image: f.image.value
+        });
+        if (ok && data.success) {
+            showToast(data.message);
+            setTimeout(() => window.location.reload(), 500);
+        } else {
+            showToast(data.message || "Failed to add category.", "error");
+        }
+    });
+
+    document.querySelectorAll('a[href="/logout"]').forEach((link) => {
+        link.addEventListener("click", () => localStorage.removeItem(CART_KEY));
     });
 });
 
-// --- 14. Order Actions Handlers ---
-async function cancelOrder(orderId) {
-    if (!confirm("Are you sure you want to cancel this order?")) return;
+document.body.addEventListener("click", (e) => {
+    const addBtn = e.target.closest("[data-add-cart]");
+    if (addBtn) return handleAddToCart(addBtn.getAttribute("data-add-cart"));
 
-    try {
-        const response = await fetch(`/orders/${orderId}/cancel`, {
-            method: "PUT"
+    const incBtn = e.target.closest("[data-qty-inc]");
+    if (incBtn) return changeQty(incBtn.getAttribute("data-qty-inc"), 1, incBtn.getAttribute("data-stock"));
+
+    const decBtn = e.target.closest("[data-qty-dec]");
+    if (decBtn) return changeQty(decBtn.getAttribute("data-qty-dec"), -1);
+
+    const remBtn = e.target.closest("[data-remove-cart]");
+    if (remBtn) return removeCartItem(remBtn.getAttribute("data-remove-cart"));
+
+    if (e.target.id === "clearCartBtn") return clearCart();
+
+    const cancelBtn = e.target.closest("[data-cancel-order]");
+    if (cancelBtn) {
+        const id = cancelBtn.getAttribute("data-cancel-order");
+        return confirmDialog("Cancel Order", "Cancel this order and restore product stock?", async () => {
+            const { ok, data } = await postJson(`/orders/${id}/cancel`, "PUT");
+            if (ok && data.success) {
+                showToast(data.message);
+                setTimeout(() => window.location.reload(), 500);
+            } else {
+                showToast(data.message || "Cancel failed", "error");
+            }
         });
-        const data = await response.json();
-
-        if (data.success) {
-            showToast(data.message, "success");
-            setTimeout(() => window.location.reload(), 600);
-        } else {
-            showToast(data.message, "error");
-        }
-    } catch (err) {
-        showToast("Error cancelling order.", "error");
     }
-}
 
-async function updateOrderStatus(orderId, statusSelectElem) {
-    const newStatus = statusSelectElem.value;
-    try {
-        const response = await fetch(`/admin/orders/${orderId}/status`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ status: newStatus })
+    const delProd = e.target.closest("[data-delete-product]");
+    if (delProd) {
+        const id = delProd.getAttribute("data-delete-product");
+        return confirmDialog("Delete Product", "Delete this product from catalog?", async () => {
+            const { ok, data } = await postJson(`/products/${id}`, "DELETE");
+            if (ok && data.success) {
+                showToast(data.message);
+                setTimeout(() => window.location.reload(), 500);
+            } else {
+                showToast(data.message || "Delete failed", "error");
+            }
         });
-        const data = await response.json();
-        if (data.success) {
-            showToast(`Order status updated to ${newStatus}`, "success");
-        } else {
-            showToast(data.message, "error");
-        }
-    } catch (err) {
-        showToast("Server error.", "error");
     }
-}
 
-async function updateDeliveryStatus(orderId, newStatus) {
-    try {
-        const response = await fetch(`/delivery/orders/${orderId}/status`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ status: newStatus })
+    const delCat = e.target.closest("[data-delete-category]");
+    if (delCat) {
+        const id = delCat.getAttribute("data-delete-category");
+        return confirmDialog("Delete Category", "Delete this category?", async () => {
+            const { ok, data } = await postJson(`/categories/${id}`, "DELETE");
+            if (ok && data.success) {
+                showToast(data.message);
+                setTimeout(() => window.location.reload(), 500);
+            } else {
+                showToast(data.message || "Delete failed", "error");
+            }
         });
-        const data = await response.json();
-        if (data.success) {
-            showToast(data.message, "success");
-            setTimeout(() => window.location.reload(), 600);
-        } else {
-            showToast(data.message, "error");
-        }
-    } catch (err) {
-        showToast("Server error.", "error");
     }
+
+    const editProd = e.target.closest("[data-edit-product]");
+    if (editProd) {
+        const id = editProd.getAttribute("data-edit-product");
+        const name = editProd.getAttribute("data-name");
+        const price = editProd.getAttribute("data-price");
+        const qty = editProd.getAttribute("data-qty");
+        showModal(
+            `Edit Product — ${name}`,
+            `<form id="editProductModalForm">
+                <div class="form-group">
+                    <label class="form-label">Price (₹)</label>
+                    <input type="number" id="editProdPrice" class="form-control" min="0" value="${escapeHtml(price)}" required>
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                    <label class="form-label">Stock Quantity</label>
+                    <input type="number" id="editProdQty" class="form-control" min="0" value="${escapeHtml(qty)}" required>
+                </div>
+            </form>`,
+            `<button type="button" class="btn-add" data-modal-close>Cancel</button>
+             <button type="button" id="saveProdEditBtn" class="btn-primary" style="width:auto; padding:0.45rem 1rem;">Save</button>`
+        );
+        document.getElementById("saveProdEditBtn").onclick = async () => {
+            const nextPrice = document.getElementById("editProdPrice").value;
+            const nextQty = document.getElementById("editProdQty").value;
+            const { ok, data } = await postJson(`/products/${id}`, "PUT", { price: nextPrice, quantity: nextQty });
+            closeModal();
+            if (ok && data.success) {
+                showToast("Product updated!");
+                setTimeout(() => window.location.reload(), 400);
+            } else {
+                showToast(data.message || "Update failed", "error");
+            }
+        };
+        return;
+    }
+
+    const deliveryBtn = e.target.closest("[data-delivery-status]");
+    if (deliveryBtn) {
+        const id = deliveryBtn.getAttribute("data-order-id");
+        const status = deliveryBtn.getAttribute("data-delivery-status");
+        postJson(`/delivery/orders/${id}/status`, "PUT", { status }).then(({ ok, data }) => {
+            if (ok && data.success) {
+                showToast(data.message);
+                setTimeout(() => window.location.reload(), 500);
+            } else {
+                showToast(data.message || "Update failed", "error");
+            }
+        });
+        return;
+    }
+
+    if (e.target.closest("[data-modal-close]") || e.target.id === "blinkitModal") closeModal();
+});
+
+document.body.addEventListener("change", async (e) => {
+    const orderSelect = e.target.closest("[data-admin-order-field]");
+    if (orderSelect) {
+        const id = orderSelect.getAttribute("data-order-id");
+        const field = orderSelect.getAttribute("data-admin-order-field");
+        const { ok, data } = await postJson(`/admin/orders/${id}/status`, "PUT", { [field]: orderSelect.value });
+        showToast(ok && data.success ? data.message : data.message || "Update failed", ok && data.success ? "success" : "error");
+    }
+});
+
+function switchTab(tabId) {
+    document.querySelectorAll(".admin-tab-content").forEach((t) => (t.style.display = "none"));
+    document.getElementById(tabId).style.display = "block";
 }
-
-
+window.switchTab = switchTab;
+window.handleAddToCart = handleAddToCart;
